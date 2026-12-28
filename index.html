@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8">
+<title>أداة ضغط HTTP</title>
+<style>
+  body{font-family:system-ui;background:#111;color:#eee;padding:24px;max-width:900px;margin:auto}
+  input,button{font-size:16px;padding:8px;margin:4px;background:#222;color:#eee;border:1px solid #444}
+  button{cursor:pointer} button:disabled{opacity:.4;cursor:not-allowed}
+  pre{background:#000;padding:12px;border:1px solid #333;height:220px;overflow:auto}
+  label{display:block;margin:8px 0}
+</style>
+
+<h1>أداة ضغط HTTP</h1>
+
+<label>الهدف:
+  <input id="target" value="https://target.example/" size="70">
+</label>
+
+<label>عدد العمال:
+  <input id="workers" type="number" value="64" min="1" max="512">
+</label>
+
+<label>تأخير لكل طلب (ms):
+  <input id="delay" type="number" value="0" min="0" max="5000">
+</label>
+
+<button id="start">بدء</button>
+<button id="stop" disabled>إيقاف</button>
+
+<pre id="log"></pre>
+
+<script>
+const state = { running:false, workers:[], sent:0, errors:0 };
+
+function log(msg){
+  const el = document.getElementById('log');
+  el.textContent += `[${new Date().toLocaleTimeString()}] ${msg}\n`;
+  el.scrollTop = el.scrollHeight;
+}
+
+function workerCode(target, delay){
+  let stop = false;
+  self.onmessage = e => { if(e.data === 'stop') stop = true; };
+
+  async function loop(){
+    while(!stop){
+      try{
+        const sep = target.includes('?') ? '&' : '?';
+        const u = target + sep + 'r=' + Math.random().toString(36).slice(2);
+        await fetch(u, {
+          mode: 'no-cors',
+          cache: 'no-store',
+          credentials: 'omit',
+          redirect: 'follow'
+        });
+        self.postMessage('ok');
+      }catch(e){
+        self.postMessage('err');
+      }
+      if(delay > 0) await new Promise(r => setTimeout(r, delay));
+    }
+  }
+  loop();
+}
+
+function start(){
+  if(state.running) return;
+
+  const target = document.getElementById('target').value.trim();
+  if(!target){ log('لا هدف.'); return; }
+
+  const n = Math.max(1, Math.min(512, +document.getElementById('workers').value || 64));
+  const delay = Math.max(0, +document.getElementById('delay').value || 0);
+
+  state.running = true;
+  state.sent = 0;
+  state.errors = 0;
+  document.getElementById('start').disabled = true;
+  document.getElementById('stop').disabled = false;
+
+  for(let i = 0; i < n; i++){
+    const src = `(${workerCode.toString()})(${JSON.stringify(target)}, ${delay});`;
+    const blob = new Blob([src], {type:'application/javascript'});
+    const w = new Worker(URL.createObjectURL(blob));
+
+    w.onmessage = e => {
+      if(e.data === 'ok') state.sent++;
+      else state.errors++;
+
+      const total = state.sent + state.errors;
+      if(total % 100 === 0){
+        log(`مرسل: ${state.sent} | أخطاء: ${state.errors}`);
+      }
+    };
+
+    state.workers.push(w);
+  }
+
+  log(`بدأ ${n} عامل على ${target}`);
+}
+
+function stop(){
+  state.running = false;
+  for(const w of state.workers) w.postMessage('stop');
+  state.workers = [];
+  document.getElementById('start').disabled = false;
+  document.getElementById('stop').disabled = true;
+  log('توقف.');
+}
+
+document.getElementById('start').onclick = start;
+document.getElementById('stop').onclick = stop;
+</script>
+</html>
